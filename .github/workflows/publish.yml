@@ -1,0 +1,51 @@
+name: Publish video
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run ID of a finished 'Make video' run"
+        required: true
+      tag:
+        description: "Short name for the video, e.g. mohenjo-daro"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get the finished video
+        uses: actions/download-artifact@v4
+        with:
+          name: finished-video
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/out
+
+      - name: Put it on the videos branch
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          git config user.name "video-bot"
+          git config user.email "video-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin videos; then
+            git checkout videos
+          else
+            git checkout --orphan videos
+            git rm -rf . -q || true
+          fi
+          mkdir -p v
+          cp /tmp/out/video.mp4 "v/$TAG.mp4"
+          cp /tmp/out/video.thumb.jpg "v/$TAG.jpg"
+          git add v
+          git commit -m "Add $TAG"
+          git push origin videos
+          echo "Video: https://raw.githubusercontent.com/${{ github.repository }}/videos/v/$TAG.mp4"
