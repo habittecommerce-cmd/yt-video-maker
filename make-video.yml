@@ -1,0 +1,48 @@
+name: Make video
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: "Script file, e.g. scripts/mohenjo_daro_urdu.txt"
+        required: true
+        default: "scripts/mohenjo_daro_urdu.txt"
+      vertical:
+        description: "Vertical 1080x1920 (for Shorts)?"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg and Python packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg
+          pip install -r requirements.txt
+
+      - name: Make the video
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.vertical }}" = "true" ]; then EXTRA="--vertical"; fi
+          python make_video.py --script "${{ inputs.script }}" --out output/video.mp4 $EXTRA
+
+      - name: Save the video for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: finished-video
+          path: |
+            output/video.mp4
+            output/video.thumb.jpg
+          retention-days: 7
