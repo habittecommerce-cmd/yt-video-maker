@@ -91,24 +91,27 @@ def tts(text, voice, out_mp3, rate="+0%", retries=4):
     raise RuntimeError("Voice generation failed")
 
 
-def fetch_image(prompt, out_path, w, h, retries=5):
+def fetch_image(prompt, out_path, w, h, retries=8):
+    """Free tier allows roughly one request every ~15-20 s, so pace and back off.
+    Returns True on success, False if every attempt failed (caller reuses an image)."""
     last = None
     for attempt in range(1, retries + 1):
+        time.sleep(18 if attempt == 1 else min(20 * attempt, 90))
         seed = random.randint(1, 999_999)
         url = (f"{POLLINATIONS}/{quote(prompt + STYLE)}"
-               f"?width={w}&height={h}&seed={seed}&nologo=true&model=flux")
+               f"?width={w}&height={h}&seed={seed}&nologo=true")
         try:
             r = requests.get(url, timeout=180)
             r.raise_for_status()
             if len(r.content) > 10_000:
                 out_path.write_bytes(r.content)
-                return
+                return True
             last = "image too small"
         except Exception as e:  # noqa: BLE001
-            last = str(e)
-        print(f"   image attempt {attempt} failed: {last}")
-        time.sleep(5 * attempt)
-    raise RuntimeError(f"Image failed for: {prompt[:80]} ({last})")
+            last = str(e).split(" for url")[0]
+        print(f"   image attempt {attempt} failed: {last}", flush=True)
+    print(f"   giving up on this image ({last}); reusing an earlier one", flush=True)
+    return False
 
 
 def run(cmd):
@@ -176,12 +179,18 @@ def main():
     work.mkdir(parents=True)
 
     print(f"'{settings['title']}': {len(scenes)} scenes, voice {voice}, {w}x{h}")
-    clips = []
+    clips, good_images = [], []
     for i, sc in enumerate(scenes):
-        print(f"[{i+1}/{len(scenes)}] {sc['image'][:70]}")
+        print(f"[{i+1}/{len(scenes)}] {sc['image'][:70]}", flush=True)
         mp3, jpg, mp4 = work / f"s{i:03}.mp3", work / f"s{i:03}.jpg", work / f"s{i:03}.mp4"
         tts(sc["text"], voice, mp3, args.rate)
-        fetch_image(sc["image"], jpg, w, h)
+        if fetch_image(sc["image"], jpg, w, h):
+            good_images.append(jpg)
+        elif good_images:
+            # reuse a different earlier picture; Ken Burns direction changes per scene
+            shutil.copy(good_images[(i * 7) % len(good_images)], jpg)
+        else:
+            raise RuntimeError("Could not get any image from the free image service")
         ken_burns(jpg, mp3, mp4, w, h, duration(mp3) + 0.6, i)
         clips.append(mp4)
 
@@ -202,7 +211,8 @@ def main():
              "-movflags", "+faststart", str(out)])
 
     # thumbnail candidate: the first scene image
-    shutil.copy(work / "s000.jpg", out.with_suffix(".thumb.jpg"))
+    if good_images:
+        shutil.copy(good_images[0], out.with_suffix(".thumb.jpg"))
     shutil.rmtree(work, ignore_errors=True)
     print(f"Done: {out} ({duration(out)/60:.1f} min)")
 
