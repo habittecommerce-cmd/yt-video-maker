@@ -4,23 +4,29 @@ on:
   workflow_dispatch:
     inputs:
       script:
-        description: "Script file, e.g. scripts/mohenjo_daro_urdu.txt"
+        description: "Script file in the repo root, e.g. mohenjo_daro_urdu.txt"
         required: true
-        default: "scripts/mohenjo_daro_urdu.txt"
+        default: "mohenjo_daro_urdu.txt"
       vertical:
         description: "Vertical 1080x1920 (for Shorts)?"
         type: boolean
         default: false
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: make-${{ inputs.script }}
+  cancel-in-progress: false
 
 jobs:
   make:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -36,13 +42,39 @@ jobs:
         run: |
           EXTRA=""
           if [ "${{ inputs.vertical }}" = "true" ]; then EXTRA="--vertical"; fi
-          python make_video.py --script "${{ inputs.script }}" --out output/video.mp4 $EXTRA
+          python make_video.py --script "${{ inputs.script }}" --out /tmp/out/video.mp4 $EXTRA
 
       - name: Save the video for download
         uses: actions/upload-artifact@v4
         with:
           name: finished-video
           path: |
-            output/video.mp4
-            output/video.thumb.jpg
+            /tmp/out/video.mp4
+            /tmp/out/video.thumb.jpg
           retention-days: 7
+
+      - name: Publish to the videos branch
+        env:
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          TAG="$(basename "$SCRIPT" .txt)"
+          git config user.name "video-bot"
+          git config user.email "video-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin videos; then
+            git fetch origin videos
+            git checkout -B videos origin/videos
+          else
+            git checkout --orphan videos
+            git rm -rf . -q || true
+          fi
+          mkdir -p v
+          cp /tmp/out/video.mp4 "v/$TAG.mp4"
+          cp /tmp/out/video.thumb.jpg "v/$TAG.jpg"
+          git add v
+          git commit -m "Add $TAG"
+          for i in 1 2 3 4 5; do
+            if git push origin videos; then break; fi
+            sleep $((i * 7))
+            git pull --rebase origin videos
+          done
+          echo "Video: https://raw.githubusercontent.com/${{ github.repository }}/videos/v/$TAG.mp4"
